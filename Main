@@ -1,0 +1,127 @@
+import java.util.*;
+import java.util.function.Supplier;
+
+public class Main {
+
+    // ---------- STRATEGY ----------
+    interface ProcessoCorreio {
+        String nome();
+        void executar(Pacote pacote);
+    }
+
+    static class Recebimento implements ProcessoCorreio {
+        public String nome() { return "recebimento"; }
+        public void executar(Pacote pacote) {
+            System.out.println("Recebendo pacote " + pacote.codigo());
+        }
+    }
+
+    static class Rastreio implements ProcessoCorreio {
+        public String nome() { return "rastreio"; }
+        public void executar(Pacote pacote) {
+            System.out.println("Rastreio " + pacote.codigo() + " | Estado: " + pacote.estadoNome());
+        }
+    }
+
+    static class Monitoramento implements ProcessoCorreio {
+        public String nome() { return "monitoramento"; }
+        public void executar(Pacote pacote) {
+            System.out.println("Monitorando o pacote " + pacote.codigo());
+        }
+    }
+
+    static class Entrega implements ProcessoCorreio {
+        public String nome() { return "entrega"; }
+        public void executar(Pacote pacote) {
+            System.out.println("Entregando o pacote " + pacote.codigo());
+        }
+    }
+
+    // ---------- FACTORY (registry sem if/switch) ----------
+    static class ProcessoFactory {
+        private final Map<String, Supplier<ProcessoCorreio>> registry = new HashMap<>();
+        public ProcessoFactory registrar(ProcessoCorreio p) {
+            registry.put(p.nome(), () -> p);
+            return this;
+        }
+        public ProcessoCorreio criar(String nome) {
+            return Objects.requireNonNull(registry.get(nome), "Processo não registrado: " + nome).get();
+        }
+    }
+
+    // ---------- STATE ----------
+    interface EstadoPacote {
+        String nome();
+        default void onEnter(Pacote p) {}
+        EstadoPacote proximo();
+    }
+
+    static class Recebido implements EstadoPacote {
+        public String nome() { return "Recebido"; }
+        public void onEnter(Pacote p) { System.out.println("Estado: Recebido"); }
+        public EstadoPacote proximo() { return new EmTransito(); }
+    }
+
+    static class EmTransito implements EstadoPacote {
+        public String nome() { return "Em trânsito"; }
+        public void onEnter(Pacote p) { System.out.println("Estado: Em trânsito"); }
+        public EstadoPacote proximo() { return new SaiuParaEntrega(); }
+    }
+
+    static class SaiuParaEntrega implements EstadoPacote {
+        public String nome() { return "Saiu para entrega"; }
+        public void onEnter(Pacote p) { System.out.println("Estado: Saiu para entrega"); }
+        public EstadoPacote proximo() { return new Entregue(); }
+    }
+
+    static class Entregue implements EstadoPacote {
+        public String nome() { return "Entregue"; }
+        public void onEnter(Pacote p) { System.out.println("Estado: Entregue"); }
+        public EstadoPacote proximo() { return this; } // terminal
+    }
+
+    // ---------- ENTIDADE ----------
+    static class Pacote {
+        private final String codigo;
+        private EstadoPacote estado;
+
+        public Pacote(String codigo) {
+            this.codigo = codigo;
+            this.estado = new Recebido();
+            this.estado.onEnter(this);
+        }
+
+        public String codigo() { return codigo; }
+        public String estadoNome() { return estado.nome(); }
+
+        public void avancar() {
+            estado = estado.proximo();
+            estado.onEnter(this);
+        }
+    }
+
+    // ---------- DEMO ----------
+    public static void main(String[] args) {
+        // cria o factory e registra os processos
+        var factory = new ProcessoFactory()
+                .registrar(new Recebimento())
+                .registrar(new Rastreio())
+                .registrar(new Monitoramento())
+                .registrar(new Entrega());
+
+        // pipeline de execução
+        List<String> pipeline = List.of("rastreio", "monitoramento", "recebimento", "entrega");
+
+        // cria pacote
+        var pacote = new Pacote("BR123456789XYZ");
+
+        // executa pipeline de processos
+        pipeline.stream()
+                .map(factory::criar)
+                .forEach(p -> p.executar(pacote));
+
+        // avança estados
+        pacote.avancar(); // Em trânsito
+        pacote.avancar(); // Saiu para entrega
+        pacote.avancar(); // Entregue
+        pacote.avancar(); // permanece em Entregue
